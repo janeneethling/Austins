@@ -3,7 +3,7 @@ import { CONFIG } from './config.js';
 
 export const DEMO = !CONFIG.SUPABASE_URL;
 export const TABLES = ['profiles', 'events', 'transactions', 'budgets', 'goals', 'goal_deposits', 'body_logs',
-  'lists', 'list_items', 'tasks', 'ideas', 'people', 'gifts', 'trips', 'trip_items', 'recipes'];
+  'lists', 'list_items', 'tasks', 'ideas', 'people', 'gifts', 'trips', 'trip_items', 'recipes', 'documents'];
 const KEY_OF = (table) => (table === 'profiles' ? 'user_id' : 'id');
 
 let sb = null;
@@ -18,6 +18,10 @@ const unwrap = ({ data, error }) => { if (error) throw new Error(error.message);
 
 // ---------------------------------------------------------------- Supabase
 const remote = {
+  // ---- private document files (Supabase Storage bucket 'documents', partners only)
+  async uploadFile(path, file) { unwrap(await (await supa()).storage.from('documents').upload(path, file, { contentType: file.type || undefined, upsert: false })); return path; },
+  async fileUrl(path, secs = 900) { return unwrap(await (await supa()).storage.from('documents').createSignedUrl(path, secs)).signedUrl; },
+  async removeFile(path) { if (path) unwrap(await (await supa()).storage.from('documents').remove([path])); },
   async user() { const c = await supa(); return (await c.auth.getSession()).data.session?.user || null; },
   async signIn(email, password) {
     const c = await supa();
@@ -140,6 +144,9 @@ function seed() {
 function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) return s; } catch { /* */ } const s = seed(); persist(s); return s; }
 function persist(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* */ } }
 const demo = {
+  async uploadFile() { throw new Error('Uploading needs the real app (not demo mode).'); },
+  async fileUrl() { return ''; },
+  async removeFile() {},
   async user() { const s = load(); return s._me ? { id: s._me, email: 'demo@example.com' } : null; },
   async signIn() { const s = load(); s._me = 'u-a'; persist(s); return { id: 'u-a', email: 'demo@example.com' }; },
   async signOut() { const s = load(); s._me = null; persist(s); },

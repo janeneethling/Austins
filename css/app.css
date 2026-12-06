@@ -40,7 +40,7 @@ main { max-width: 640px; margin: 0 auto; padding: calc(env(safe-area-inset-top) 
 .icon { width: 40px; height: 40px; margin-left: -8px; display: grid; place-items: center; font-size: 34px; line-height: 1; color: var(--accent); }
 .addbtn { width: 42px; height: 42px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 26px; display: grid; place-items: center; box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 40%, transparent); flex: none; }
 .addbtn:active { transform: scale(.94); }
-.hello { padding: 8px 0 14px; }
+.hello { padding: 8px 0 14px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .hello h1 { font-size: 26px; }
 .ch { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
 main > .ch { margin: 18px 2px 10px; }
@@ -255,3 +255,13 @@ main.auth { min-height: 100dvh; display: flex; flex-direction: column; justify-c
 .agtoday { color: var(--accent); }
 
 button.itx { text-align: left; flex: 1; min-width: 0; padding: 4px 0; font: inherit; color: inherit; }
+
+/* documents */
+.gear { font-size: 22px; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 50%; background: var(--card); box-shadow: var(--shadow); flex: 0 0 auto; }
+.xbadge { display: inline-block; margin-top: 4px; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.xbadge.ok { background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--green); }
+.xbadge.warn { background: #fff3cd; color: #8a6100; }
+.xbadge.bad { background: #ffe0e0; color: #c0262d; }
+.docimg { display: block; width: 100%; max-height: 360px; object-fit: contain; border-radius: 12px; background: var(--soft); margin: 10px 0; min-height: 80px; }
+.filepick { display: block; border: 2px dashed var(--line); border-radius: 14px; padding: 16px; text-align: center; font-weight: 600; cursor: pointer; }
+.filepick input { position: absolute; opacity: 0; width: 1px; height: 1px; }

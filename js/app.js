@@ -87,10 +87,11 @@ function render() {
   if (!S.me) return;
   const r = route();
   const view = VIEWS[r.name] || VIEWS.home;
-  const tab = { goals: 'money', list: 'lists', recipes: 'lists', recipe: 'lists', tasks: 'home', ideas: 'home', gifts: 'home', dates: 'home', person: 'home', trips: 'home', trip: 'home', settings: 'home' }[r.name] || r.name;
+  const tab = { goals: 'money', list: 'lists', recipes: 'lists', recipe: 'lists', tasks: 'home', ideas: 'home', gifts: 'home', docs: 'home', doc: 'home', dates: 'home', person: 'home', trips: 'home', trip: 'home', settings: 'home' }[r.name] || r.name;
   $app.innerHTML = `${DEMO ? '<div class="demo">Demo mode – sample data on this device only.</div>' : ''}
     <main>${view(r.id)}</main>
     <nav class="tabbar">${TABS.map(([id, ic, label]) => `<a href="#/${id}" class="tab ${tab === id ? 'on' : ''}"><span class="ti">${ic}</span><span>${label}</span></a>`).join('')}</nav>`;
+  hydrateFiles();
 }
 const header = (title, { back, add, sub } = {}) => `<header class="top">
   ${back ? `<a class="icon" href="${back}" aria-label="Back">‹</a>` : ''}
@@ -115,12 +116,13 @@ VIEWS.home = () => {
     ['#/gifts', '🎁', 'Gift ideas', `${S.db.gifts.filter((g) => g.for_user && g.status !== 'given').length} ideas`],
     ['#/trips', '✈️', 'Trips', nextTripLabel()],
     ['#/goals', '🎯', 'Savings', `${S.db.goals.length} goals`],
-    ['#/settings', '⚙️', 'Settings', esc(me()?.name || '')],
+    ['#/docs', '🗂️', 'Documents', docsLabel()],
   ];
   return `
-  <header class="hello">
+  <header class="hello"><div>
     <p class="sub">${esc(fmt(td, { weekday: 'long', day: 'numeric', month: 'long' }))}</p>
-    <h1>${greet}, ${esc(me()?.name || '')} 👋</h1>
+    <h1>${greet}, ${esc(me()?.name || '')} 👋</h1></div>
+    <a class="gear" href="#/settings" aria-label="Settings">⚙️</a>
   </header>
   <section class="tiles">${tiles.map(([href, ic, name, sub]) => `<a class="tile" href="${href}"><span class="tic">${ic}</span><b>${name}</b><small>${sub}</small></a>`).join('')}</section>
 
@@ -181,6 +183,7 @@ function upcomingItems(days) {
   eventInstances(td, end).forEach(({ e, s }) => out.push({ date: s < td ? td : s, time: hm(e.start_time), title: e.title, icon: '📅', who: e.who, href: `#/calendar/${s < td ? td : s}` }));
   S.db.people.forEach((p) => { const d = nextOccurrence(p); if (d <= end) out.push({ date: d, title: personTitle(p, d), icon: p.kind === 'birthday' ? '🎂' : p.kind === 'anniversary' ? '💍' : '⭐', href: `#/person/${p.id}` }); });
   S.db.trips.forEach((t) => { if (t.start_date && t.start_date >= td && t.start_date <= end) out.push({ date: t.start_date, title: t.name, icon: '✈️', href: `#/trip/${t.id}` }); });
+  S.db.documents.forEach((d) => { if (d.expires_on && d.expires_on >= td && d.expires_on <= end) out.push({ date: d.expires_on, title: `${d.title} expires`, icon: '⚠️', href: `#/doc/${d.id}` }); });
   return out.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 }
 function personTitle(p, d) {
@@ -457,6 +460,84 @@ const recipeForm = (row = {}) => openForm({
   defaults: { emoji: '🍽️', status: 'idea', category: 'Dinner' },
   after: (r) => !row.id && go(`#/recipe/${r.id}`),
 });
+
+// ================================================================== DOCUMENTS (private: only the two of you; files in a private bucket, opened via short-lived links)
+const DOC_CATS = [['id', '🪪', 'ID / Passport'], ['licence', '🚗', 'Driver’s licence'], ['birth', '👶', 'Birth certificate'], ['marriage', '💍', 'Marriage certificate'],
+  ['address', '🏠', 'Proof of address'], ['medical', '🩺', 'Medical aid & health'], ['insurance', '🛡️', 'Insurance policies'], ['vehicle', '🚙', 'Vehicle papers'],
+  ['property', '🏡', 'Property & lease'], ['tax', '🧾', 'Tax (SARS)'], ['bank', '🏦', 'Bank letters'], ['will', '📜', 'Will & estate'],
+  ['education', '🎓', 'Qualifications'], ['pets', '🐾', 'Pets'], ['warranty', '🧰', 'Warranties & receipts'], ['other', '📄', 'Other']];
+const DOC_CAT = Object.fromEntries(DOC_CATS.map(([id, e, n]) => [id, { id, e, n }]));
+function docsLabel() {
+  const soon = S.db.documents.filter((d) => d.expires_on && diffDays(today(), d.expires_on) <= 60);
+  return soon.length ? `⚠️ ${soon.length} expiring` : `${S.db.documents.length} saved`;
+}
+function expiryBadge(d) {
+  if (!d.expires_on) return '';
+  const n = diffDays(today(), d.expires_on);
+  const cls = n < 0 ? 'bad' : n <= 60 ? 'warn' : 'ok';
+  const txt = n < 0 ? `Expired ${fmt(d.expires_on, { day: 'numeric', month: 'short', year: 'numeric' })}` : n === 0 ? 'Expires today' : n <= 60 ? `Expires in ${n} days` : `Valid to ${fmt(d.expires_on, { month: 'short', year: 'numeric' })}`;
+  return `<span class="xbadge ${cls}">${esc(txt)}</span>`;
+}
+const ownerName = (o) => (o && o !== 'both' ? profile(o)?.name || '' : 'Shared');
+VIEWS.docs = () => {
+  const f = S.docFilter || 'all';
+  const ps = people2();
+  const list = S.db.documents.filter((d) => f === 'all' || (d.owner || 'both') === f);
+  const groups = {}; list.forEach((d) => (groups[d.category] ||= []).push(d));
+  return `${header('Documents', { back: '#/home', add: 'add-doc' })}
+    <p class="note">🔒 Only you and ${esc(partner()?.name || 'your partner')} can see these. Files are stored privately and open through a link that expires after 15 minutes.</p>
+    <div class="segc wide">${[['all', 'All'], ...ps.map((p) => [p.user_id, p.name]), ['both', 'Shared']].map(([k, n]) => `<button class="${f === k ? 'on' : ''}" data-act="doc-filter" data-id="${k}">${esc(n)}</button>`).join('')}</div>
+    ${list.length ? DOC_CATS.filter(([id]) => groups[id]).map(([id, e, n]) => `<h3 class="sec">${e} ${esc(n)}</h3><div class="list">${groups[id].sort((a, b) => a.title.localeCompare(b.title)).map((d) => `
+      <a class="card lrow" href="#/doc/${d.id}"><span class="tic big">${d.mime === 'application/pdf' ? '📑' : d.file_path ? '🖼️' : e}</span>
+        <span class="txb"><b>${esc(d.title)}</b><small>${esc(ownerName(d.owner))}${d.file_path ? '' : ' · no file yet'}</small>${expiryBadge(d)}</span><span class="chev">›</span></a>`).join('')}</div>`).join('')
+      : empty('🗂️', 'Tap ＋ to add your first document – take a photo or pick a PDF.')}`;
+};
+VIEWS.doc = (id) => {
+  const d = S.db.documents.find((x) => x.id === id);
+  if (!d) return header('Not found', { back: '#/docs' }) + empty('🤷', 'Document not found.');
+  const c = DOC_CAT[d.category] || DOC_CAT.other, isImg = d.file_path && d.mime !== 'application/pdf';
+  return `${header(`${c.e} ${esc(d.title)}`, { back: '#/docs' })}
+    <section class="card"><p class="muted">${esc(c.n)} · ${esc(ownerName(d.owner))}</p>${expiryBadge(d)}
+      ${d.notes ? `<p class="notes">${esc(d.notes)}</p>` : ''}
+      ${d.file_path ? `${isImg ? `<a data-file-link="${esc(d.file_path)}" target="_blank" rel="noopener"><img class="docimg" data-file-img="${esc(d.file_path)}" alt=""></a>` : ''}
+        <a class="btn pri wide" data-file-link="${esc(d.file_path)}" target="_blank" rel="noopener">${d.mime === 'application/pdf' ? '📑 Open PDF' : '🔍 Open full size'}</a>
+        <p class="muted small center">${esc(d.file_name || '')}${d.size_bytes ? ` · ${(d.size_bytes / 1048576).toFixed(1)} MB` : ''}</p>` : '<p class="muted">No file attached yet – tap Edit to add one.</p>'}
+      <button class="btn ghost wide" data-act="edit-doc" data-id="${d.id}">Edit / replace file</button></section>`;
+};
+const docForm = (row = {}) => openForm({
+  title: row.id ? 'Edit document' : 'Add a document', table: 'documents', row,
+  fields: [{ k: 'file', label: row.file_path ? 'Replace file (optional)' : 'Photo or PDF', type: 'file' },
+    { k: 'title', label: 'Name', req: true, ph: 'e.g. Jané ID, Bruce licence' },
+    { k: 'category', label: 'Type', type: 'select', half: true, options: DOC_CATS.map(([id, e, n]) => [id, `${e} ${n}`]) },
+    { k: 'expires_on', label: 'Expires (optional)', type: 'date', half: true },
+    { k: 'owner', label: 'Whose', type: 'seg', options: [...people2().map((p) => [p.user_id, p.name]), ['both', 'Shared']] },
+    { k: 'notes', label: 'Notes', type: 'textarea', ph: 'Where the original is kept, policy number, etc.' }],
+  defaults: { category: 'id', owner: S.me },
+  beforeSave: async (v) => {
+    const file = FORM.file; delete v.file;
+    if (!file && !v.file_path) throw new Error('Please choose a photo or PDF.');
+    if (file) {
+      if (file.size > 15 * 1048576) throw new Error('That file is bigger than 15 MB.');
+      const safe = (file.name || 'document').normalize('NFD').replace(/[^\w.-]+/g, '_').slice(-60);
+      const path = `${S.me}/${uid()}${uid()}-${safe}`;
+      await api.uploadFile(path, file);
+      const old = v.file_path;
+      Object.assign(v, { file_path: path, file_name: file.name, mime: file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'image/jpeg'), size_bytes: file.size });
+      if (old) api.removeFile(old).catch(() => {});
+    }
+    return v;
+  },
+  after: (r) => !row.id && go(`#/doc/${r.id}`),
+});
+// fill in short-lived links for files after each render
+const URLS = {};
+async function fileUrl(path) { const c = URLS[path]; if (c && c.exp > Date.now()) return c.url; const url = await api.fileUrl(path, 900); URLS[path] = { url, exp: Date.now() + 800000 }; return url; }
+function hydrateFiles() {
+  document.querySelectorAll('[data-file-link],[data-file-img]').forEach((el) => {
+    const path = el.dataset.fileLink || el.dataset.fileImg;
+    fileUrl(path).then((u) => { if (el.dataset.fileImg) el.src = u; else el.href = u; }).catch(() => {});
+  });
+}
 
 // ================================================================== HEALTH
 VIEWS.health = () => {
@@ -742,7 +823,7 @@ function closeSheet() {
   if (S.pending) render();
 }
 function openForm(cfg) {
-  FORM = { ...cfg, values: { ...(cfg.defaults || {}), ...cfg.row } };
+  FORM = { ...cfg, file: null, values: { ...(cfg.defaults || {}), ...cfg.row } };
   drawForm();
 }
 function drawForm() {
@@ -760,6 +841,7 @@ function drawForm() {
       case 'select': return `<label class="${cls}">${lab}<select ${common}>${fd.options.map(([o, n]) => `<option value="${esc(o)}" ${String(val) === String(o) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
       case 'seg': return `<div class="${cls}">${lab}<div class="segc wide">${fd.options.map(([o, n]) => `<button type="button" class="${String(val ?? '') === String(o) ? 'on' : ''}" data-act="seg" data-k="${fd.k}" data-v="${esc(o)}" ${fd.rerender ? 'data-rr' : ''}>${esc(n)}</button>`).join('')}</div></div>`;
       case 'color': return `<div class="${cls}">${lab}<div class="evcolors">${fd.options.map(([c, n]) => `<button type="button" class="${String(val || fd.options[0][0]) === c ? 'on' : ''}" style="--c:${c}" data-act="seg" data-k="${fd.k}" data-v="${c}" aria-label="${n}"></button>`).join('')}</div></div>`;
+      case 'file': return `<div class="${cls}">${lab}<label class="filepick"><input type="file" name="${fd.k}" accept="image/*,application/pdf"><span>${FORM.file ? `📎 ${esc(FORM.file.name)}` : '📷 Take a photo, or choose a file / PDF'}</span></label></div>`;
       case 'emoji': return `<div class="${cls}">${lab}<div class="emojis">${fd.options.map((o) => `<button type="button" class="${val === o ? 'on' : ''}" data-act="seg" data-k="${fd.k}" data-v="${o}">${o}</button>`).join('')}</div></div>`;
       case 'cats': { const cats = v.type === 'income' ? INCOME_CATS : EXPENSE_CATS;
         return `<div class="${cls}">${lab}<div class="cats">${cats.map(([id, e, n]) => `<button type="button" class="${val === id ? 'on' : ''}" data-act="seg" data-k="${fd.k}" data-v="${id}"><span>${e}</span><small>${n}</small></button>`).join('')}</div></div>`; }
@@ -776,13 +858,17 @@ function drawForm() {
 function readFormValues() {
   const form = document.querySelector('form[data-form="generic"]'); if (!form) return;
   const fd = new FormData(form);
-  FORM.fields.forEach((f) => { if (fd.has(f.k)) FORM.values[f.k] = fd.get(f.k); });
+  FORM.fields.forEach((f) => {
+    if (f.type === 'file') { const file = fd.get(f.k); if (file && file.size) FORM.file = file; return; }
+    if (fd.has(f.k)) FORM.values[f.k] = fd.get(f.k);
+  });
 }
 async function submitForm() {
   readFormValues();
-  const f = FORM, v = { ...f.values };
+  const f = FORM; let v = { ...f.values };
   for (const fd of f.fields) {
     let x = v[fd.k];
+    if (fd.type === 'file') continue;
     if (['money', 'decimal', 'number'].includes(fd.type)) { x = num(x); if (x != null && x < 0 && !fd.allowNeg) throw new Error(`${fd.label}: can't be negative.`); }
     else if (fd.type === 'select' && fd.k === 'month') x = Number(x);
     else if (typeof x === 'string') x = x.trim() === '' ? null : x.trim();
@@ -791,6 +877,11 @@ async function submitForm() {
   }
   const err = f.validate?.(v); if (err) throw new Error(err);
   if (f.table === 'tasks' && !v.assignee) v.assignee = null;
+  if (f.beforeSave) {
+    const btn = document.querySelector('form[data-form="generic"] button.pri'); if (btn) { btn.disabled = true; btn.textContent = 'Uploading…'; }
+    try { v = await f.beforeSave(v); } finally { if (btn) { btn.disabled = false; btn.textContent = 'Save'; } }
+  }
+  delete v.file;
   const saved = await save(f.table, v);
   const after = f.after; closeSheet(); after?.(saved);
 }
@@ -800,7 +891,7 @@ const find = (t, id) => S.db[t].find((x) => (x.id ?? x.user_id) === id);
 const A = {
   'close-sheet': closeSheet,
   seg: (el) => { readFormValues(); FORM.values[el.dataset.k] = el.dataset.v; if (el.dataset.k === 'type') FORM.values.category = el.dataset.v === 'income' ? 'salary' : 'groceries'; drawForm(); },
-  'form-delete': () => guard(async () => { if (!confirm('Delete this?')) return; const t = FORM.table, id = FORM.row.id; closeSheet(); await remove(t, id); if (['trips', 'people', 'lists'].includes(t)) history.back(); }),
+  'form-delete': () => guard(async () => { if (!confirm('Delete this?')) return; const t = FORM.table, id = FORM.row.id, fp = FORM.row.file_path; closeSheet(); await remove(t, id); if (t === 'documents' && fp) { await api.removeFile(fp).catch(() => {}); go('#/docs'); } if (['trips', 'people', 'lists'].includes(t)) history.back(); }),
   'pick-day': (el) => { const d = el.dataset.day; if (d.slice(0, 7) !== S.calMonth) S.calMonth = d.slice(0, 7); S.day = d; render(); document.getElementById('dayhead')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); },
   'cal-prev': () => { S.calMonth = addMonths(S.calMonth + '-01', -1).slice(0, 7); render(); },
   'cal-next': () => { S.calMonth = addMonths(S.calMonth + '-01', 1).slice(0, 7); render(); },
@@ -823,6 +914,8 @@ const A = {
       { k: 'list_id', label: 'List', type: 'select', options: [...S.db.lists].sort((a, b) => (a.sort ?? 100) - (b.sort ?? 100)).map((l) => [l.id, `${l.emoji || ''} ${l.name}`]) }] }),
   'del-item': (el) => guard(() => remove('list_items', el.dataset.id)),
   'clear-done': (el) => guard(async () => { for (const i of S.db.list_items.filter((x) => x.list_id === el.dataset.id && x.done)) await api.remove('list_items', i.id); await refresh('list_items'); }),
+  'doc-filter': (el) => { S.docFilter = el.dataset.id; render(); },
+  'add-doc': () => docForm(), 'edit-doc': (el) => docForm(find('documents', el.dataset.id)),
   'recipe-tab': (el) => { S.recipeTab = el.dataset.id; render(); },
   'add-recipe': () => recipeForm(), 'edit-recipe': (el) => recipeForm(find('recipes', el.dataset.id)),
   'recipe-status': (el) => guard(() => save('recipes', { id: el.dataset.id, status: el.dataset.v })),
@@ -916,6 +1009,7 @@ document.addEventListener('submit', (e) => {
   });
 });
 document.addEventListener('change', (e) => {
+  if (e.target.type === 'file' && FORM) { const file = e.target.files?.[0]; if (file) { readFormValues(); FORM.file = file; drawForm(); } return; }
   const k = e.target.dataset?.push; if (!k) return;
   guard(async () => {
     if (k === 'on') {

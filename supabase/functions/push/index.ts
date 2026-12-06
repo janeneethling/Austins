@@ -1,6 +1,6 @@
 // Ons Twee – Supabase Edge Function that sends push notifications.
 //   { "type": "reminders" }                     every 5 min: events starting within the hour (incl. recurring)
-//   { "type": "digest" }                        07:00 daily: chores, birthdays, trips, today's events
+//   { "type": "digest" }                        07:00 daily: chores, birthdays, trips, today's events, expiring documents
 //   { "type": "budget", "transaction_id": ... } after an expense: alert if a category just went over budget
 //   { "type": "added", "table", "id", "by" }    after an insert: tell the OTHER partner what was added
 // Keys + shared secret are read from the database (private.config via public.push_config(), service role only).
@@ -118,14 +118,19 @@ async function reminders() {
 // ---- 2. Morning summary ----------------------------------------------------
 async function digest() {
   const today = sast(), tomorrow = addDays(today, 1), inWeek = addDays(today, 7);
-  const [{ data: tasks }, { data: people }, { data: trips }, { data: events }, ps] = await Promise.all([
+  const [{ data: tasks }, { data: people }, { data: trips }, { data: events }, ps, { data: docs }] = await Promise.all([
     db.from("tasks").select("*").eq("done", false).lte("due", today),
     db.from("people").select("*"),
     db.from("trips").select("*").eq("start_date", tomorrow),
     db.from("events").select("*").lte("date", today),
     profiles(),
+    db.from("documents").select("title,expires_on,owner").in("expires_on", [today, addDays(today, 7), addDays(today, 30), addDays(today, 60)]),
   ]);
   const dates: string[] = [];
+  for (const d of docs ?? []) {
+    const n = daysBetween(today, d.expires_on);
+    dates.push(`⚠️ ${d.title} ${n === 0 ? "expires TODAY" : `expires in ${n} days`} – renew?`);
+  }
   for (const p of people ?? []) {
     const d = nextOccurrence(p, today);
     const what = p.kind === "birthday" ? `🎂 ${p.name}'s birthday` : p.kind === "anniversary" ? `💍 ${p.name}` : `⭐ ${p.name}`;
