@@ -1059,6 +1059,18 @@ async function start() {
   render();
   if (!S.subscribed) { S.subscribed = true; api.subscribe((t) => api.load(t).then((rows) => { S.db[t] = rows; cache(); safeRender(); }).catch(() => {})); }
 }
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// Keep the installed app up to date: check for a new version on every open, and reload once when one arrives.
+if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading || document.querySelector('.sheet-bg')) return;   // don't interrupt a form being filled in
+    reloading = true; location.reload();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) api.loadAll().then((db) => { S.db = db; cache(); safeRender(); }).catch(() => {}); });
 start().catch((e) => { console.error(e); $app.innerHTML = `<main class="auth"><h1>😕</h1><p>${esc(e.message)}</p><button class="btn pri" onclick="location.reload()">Try again</button></main>`; });
