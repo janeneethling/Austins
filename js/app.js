@@ -405,7 +405,7 @@ VIEWS.list = (id) => {
     </form>
     ${open.length ? `<ul class="card items">${open.map(row).join('')}</ul>` : empty('✨', done.length ? 'Everything is ticked off!' : 'Nothing on the list yet.')}
     ${done.length ? `<div class="ch"><h3 class="muted">Got it (${done.length})</h3><button class="link" data-act="clear-done" data-id="${id}">Clear ticked</button></div><ul class="card items">${done.map(row).join('')}</ul>` : ''}
-    <div class="btnrow"><button class="btn ghost" data-act="edit-list" data-id="${id}">Rename list</button></div>`;
+    <div class="btnrow"><button class="btn ghost" data-act="edit-list" data-id="${id}">✏️ Edit list</button><button class="btn danger" data-act="delete-list" data-id="${id}">🗑 Delete list</button></div>`;
 };
 const listForm = (row = {}) => openForm({
   title: row.id ? 'Edit list' : 'New list', table: 'lists', row,
@@ -891,7 +891,7 @@ const find = (t, id) => S.db[t].find((x) => (x.id ?? x.user_id) === id);
 const A = {
   'close-sheet': closeSheet,
   seg: (el) => { readFormValues(); FORM.values[el.dataset.k] = el.dataset.v; if (el.dataset.k === 'type') FORM.values.category = el.dataset.v === 'income' ? 'salary' : 'groceries'; drawForm(); },
-  'form-delete': () => guard(async () => { if (!confirm('Delete this?')) return; const t = FORM.table, id = FORM.row.id, fp = FORM.row.file_path; closeSheet(); await remove(t, id); if (t === 'documents' && fp) { await api.removeFile(fp).catch(() => {}); go('#/docs'); } if (['trips', 'people', 'lists'].includes(t)) history.back(); }),
+  'form-delete': () => guard(async () => { if (!confirm('Delete this?')) return; const t = FORM.table, id = FORM.row.id, fp = FORM.row.file_path; closeSheet(); await remove(t, id); if (t === 'documents' && fp) { await api.removeFile(fp).catch(() => {}); go('#/docs'); } if (t === 'lists') go('#/lists'); else if (['trips', 'people'].includes(t)) history.back(); }),
   'pick-day': (el) => { const d = el.dataset.day; if (d.slice(0, 7) !== S.calMonth) S.calMonth = d.slice(0, 7); S.day = d; render(); document.getElementById('dayhead')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); },
   'cal-prev': () => { S.calMonth = addMonths(S.calMonth + '-01', -1).slice(0, 7); render(); },
   'cal-next': () => { S.calMonth = addMonths(S.calMonth + '-01', 1).slice(0, 7); render(); },
@@ -908,6 +908,14 @@ const A = {
   'add-goal': () => goalForm(), 'edit-goal': (el) => goalForm(find('goals', el.dataset.id)),
   'add-deposit': (el) => depositForm(el.dataset.id),
   'add-list': () => listForm(), 'edit-list': (el) => listForm(find('lists', el.dataset.id)),
+  'delete-list': (el) => guard(async () => {
+    const l = find('lists', el.dataset.id); if (!l) return;
+    const n = S.db.list_items.filter((i) => i.list_id === l.id).length;
+    const warn = l.name === 'Groceries' ? '\n\nNote: Telegram “koop …” messages and “Add to Groceries” on recipes use this list – they will stop working until you make a new list called “Groceries”.' : '';
+    if (!confirm(`Delete the list “${l.name}”${n ? ` and its ${n} item${n > 1 ? 's' : ''}` : ''}? This can't be undone.${warn}`)) return;
+    await remove('lists', l.id);
+    go('#/lists'); toast(`“${l.name}” deleted`);
+  }),
   'toggle-item': (el) => guard(async () => { const i = find('list_items', el.dataset.id); i.done = !i.done; render(); await save('list_items', { id: i.id, done: i.done }); }),
   'edit-item': (el) => openForm({ title: 'Edit item', table: 'list_items', row: find('list_items', el.dataset.id),
     fields: [{ k: 'text', label: 'Item', req: true, autofocus: true }, { k: 'qty', label: 'Qty / note', ph: 'e.g. 2L' },
